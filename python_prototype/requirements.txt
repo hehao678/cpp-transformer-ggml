@@ -1,0 +1,22 @@
+torch
+numpy
+scipy
+
+pyyaml
+jsonschema
+
+# 测试框架
+pytest
+pytest-cov
+
+pandas
+matplotlib
+seaborn
+
+tqdm
+click
+
+# 开发工具
+black
+flake8
+mypy
