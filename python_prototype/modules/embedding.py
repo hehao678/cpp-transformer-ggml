@@ -137,15 +137,15 @@ class SinusoidalPositionalEncoding(nn.Module):
         seq_len: 序列长度
         return: 位置编码矩阵 形状 [seq_len, d_model]
         """
-        return self.pe[:seq_len,0, :]
-    
+        return self.pe[:seq_len, 0, :]
+
 
 class TransformerEmbedding(nn.Module):
     """
     Transformer输入层
     包含词嵌入层和位置编码层
     """
-    
+
     def __init__(
         self,
         vocab_size: int,
@@ -153,7 +153,7 @@ class TransformerEmbedding(nn.Module):
         max_seq_len: int = 5000,
         padding_idx: Optional[int] = None,
         dropout: float = 0.1,
-                 ):
+    ):
         """
         初始化
         vocab_size: 词汇表大小
@@ -166,26 +166,113 @@ class TransformerEmbedding(nn.Module):
         self.vocab_size = vocab_size
         self.d_model = d_model
         self.max_seq_len = max_seq_len
-        
+
         # 词嵌入层
-        self.embedding = TokenEmbedding(
+        self.token_embedding = TokenEmbedding(
             vocab_size=vocab_size, d_model=d_model, padding_idx=padding_idx)
         # 位置编码层
         self.positional_encoding = SinusoidalPositionalEncoding(
             d_model=d_model, max_seq_len=max_seq_len, dropout=dropout)
-        
+
     def forward(
         self,
-        input_ids:torch.Tensor,
-        position_ids:Optional[torch.Tensor] = None,
+        input_ids: torch.Tensor,
+        position_ids: Optional[torch.Tensor] = None,
     ) -> torch.Tensor:
         """
         前向传播
         input_ids: 输入的token id 形状 [batch_size,seq_len]
         position_ids: 位置编码索引 形状 [batch_size,seq_len]
         """
-        # 词嵌入
-        embeddings = self.embedding(input_ids)
-        # 位置编码
-        if position_ids is None:
-            position_ids = torch.arange(0, input_ids.size(1),
+
+        batch_size, seq_len = input_ids.shape
+
+        # 验证输入
+        if seq_len > self.max_seq_len:
+            raise ValueError(
+                f"Sequence length {seq_len} exceeds max_seq_len {self.max_seq_len}")
+
+        # token embedding
+        token_embeddings = self.token_embedding(input_ids)
+
+        # position embedding
+        embeddings = self.positional_encoding(token_embeddings)
+
+        # get middle res for test
+        intermediate_res = {
+            'token_embeddings': token_embeddings,
+            'final_embeddings': embeddings,
+            'input_shape': (batch_size, seq_len),
+            'embedding_norm': torch.norm(embeddings, dim=-1).mean().item(),
+            'pos_encoding_matrix': self.positional_encoding.get_pe_matrix(seq_len)
+        }
+
+        return embeddings, intermediate_res
+
+    def get_positional_encoding(self, seq_len: int) -> torch.Tensor:
+        """
+        获取词嵌入位置编码
+        """
+
+        return self.positional_encoding.get_pe_matrix(seq_len)
+
+
+def create_sin_pe_matrix(d_model: int = 512, max_seq_len: int = 100) -> np.ndarray:
+    """
+    创建正弦位置编码矩阵，numpy版本用于验证
+
+    返回矩阵大小 [max_seq_len,d_model]
+    """
+
+    pe = np.zeros((max_seq_len, d_model))
+    position = np.arange(0, max_seq_len, dtype=np.float32)[:, np.newaxis]
+
+    div_term = np.exp(np.arange(0, d_model, 2)*(-math.log(10000.0)/d_model))
+
+    pe[:, 0::2] = np.sin(position*div_term)
+    pe[:, 1::2] = np.cos(position*div_term)
+
+    return pe
+
+
+def visualize_position_encoding(d_model: int = 512, max_seq_len: int = 100):
+    """
+    可视化编码测试
+    """
+
+    try:
+        import matplotlib.pyplot as plt
+
+        pe_matrix = create_sin_pe_matrix(max_seq_len, d_model)
+
+        # hot map
+        plt.figure(figsize=(12, 8))
+        plt.imshow(pe_matrix.T, cmap='RdYlBu', aspect='auto')
+        plt.colorbar()
+        plt.xlabel('Position')
+        plt.ylabel('Dimension')
+        plt.title('Sin Position Encoding')
+        plt.tight_layout()
+        plt.savefig('../outputs/pos_encoding_hot_map.png')
+        plt.show()
+
+        # multi dimension curve
+        plt.figure(figsize=(12, 6))
+
+        for i in [0, 10, 30, 60, 90]:
+            if i < d_model:
+                plt.plot(pe_matrix[:, i], label=f'dim{i}')
+        plt.xlabel('Position')
+        plt.ylabel('Dimension')
+        plt.title('Sin Position Encoding matrix for different dimensions')
+        plt.legend()
+        plt.grid(True)
+        plt.tight_layout()
+        plt.savefig('../outputs/diff_dimension.png')
+        plt.show()
+
+    except ImportError:
+        print("matplotlib not avaliable")
+
+
+visualize_position_encoding()
