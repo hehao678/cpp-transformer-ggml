@@ -6,13 +6,14 @@ Transformer模型
 
 """
 
+import math
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 from typing import Optional, Dict, Any, Callable
 import numpy as np
 
-from .config import TrainingConfig
+from .config import TransformerConfig
 from .embedding import TransformerEmbedding
 from .attention import MultiHeadAttention, create_padding_mask, create_causal_mask
 from .feedforward import TransformerFNN, ResidualConnection
@@ -113,7 +114,7 @@ class TransformerEncoder(nn.Module):
     多个编码器堆叠而成，包含嵌入层和位置编码
     """
 
-    def __init__(self, config: TrainingConfig):
+    def __init__(self, config: TransformerConfig):
         """初始化
         config:配置文件导入
         """
@@ -121,3 +122,92 @@ class TransformerEncoder(nn.Module):
 
         self.config = config
         self.d_model = config.model.d_model
+        self.n_layers = config.model.n_layers
+        self.n_heads = config.model.n_heads
+        self.vocab_size = config.model.vocab_size
+        self.max_seq_len = config.model.max_seq_len
+
+        # 输入嵌入层
+        self.embedding = TransformerEmbedding(
+            vocab_size=config.model.vocab_size,
+            d_model=config.model.d_model,
+            max_seq_len=config.model.max_seq_len,
+            dropout=config.training.dropout_rate
+        )
+
+        # 编码器堆叠
+        self.layers = nn.ModuleList([
+            TransformerEncoderLayer(
+                d_model=config.model.d_model,
+                n_heads=config.model.n_heads,
+                d_ff=config.model.d_ff,
+                dropout=config.training.dropout_rate,
+                activation="relu",
+                norm_type="layer_norm",
+                norm_position="post",
+                eps=config.training.layer_norm_eps
+            )
+            for _ in range(config.model.n_layers)
+        ])
+
+        # 最终归一化 (可选)
+        self.final_norm = nn.LayerNorm(
+            config.model.d_model,
+            eps=config.training.layer_norm_eps
+        )
+
+        # 初始化权重
+        self.apply(self._init_weights)
+
+    def _init_weights(self, module):
+        """初始化权重"""
+        if isinstance(module, nn.Linear):
+            # Xavier uniform初始化
+            nn.init.xavier_uniform_(module.weight)
+            if module.bias is not None:
+                nn.init.zeros_(module.bias)
+        elif isinstance(module, nn.Embedding):
+            # 正态分布初始化
+            nn.init.normal_(module.weight, mean=0.0,
+                            std=1.0 / math.sqrt(self.d_model))
+        elif isinstance(module, (nn.LayerNorm, nn.GroupNorm)):
+            # 层归一化参数初始化
+            nn.init.ones_(module.weight)
+            if hasattr(module, 'bias') and module.bias is not None:
+                nn.init.zeros_(module.bias)
+
+    def forward(
+        self,
+        input_ids: torch.Tensor,
+        attention_mask: Optional[torch.Tensor] = None,
+        position_ids: Optional[torch.Tensor] = None,
+        return_all_layers: bool = False,
+        return_attention_weights: bool = False
+    ):
+        """前向传播
+
+        Args:
+            input_ids (torch.Tensor): 输入tokenid
+            attention_mask (Optional[torch.Tensor], optional): _description_. Defaults to None.
+            position_ids (Optional[torch.Tensor], optional): _description_. Defaults to None.
+            return_all_layers (bool, optional): _description_. Defaults to False.
+            return_attention_weights (bool, optional): _description_. Defaults to False.
+        """
+
+        batch_size, seq_len = input_ids.shape
+
+        # 1.输入嵌入
+        embeddings = self.embedding(input_ids, position_ids)
+
+        # 2.创建注意力掩码
+        if attention_mask is None:
+            attention_mask = create_padding_mask(input_ids, padding_idx=0)
+
+        # 3.逐层前向传播
+        hidden_states = embeddings
+        all_layers_outputs = []
+        all_atten_weights = []
+        layer_intermediates = []
+
+        for i, layer in enumerate(self.layers):
+            layer_output,
